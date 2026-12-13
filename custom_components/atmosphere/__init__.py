@@ -68,7 +68,7 @@ async def async_setup_entry(hass, entry):
     """Register one shared module for the panel and dashboards."""
     store = Store(hass, 1, DOMAIN)
     current = await store.async_load() or {"revision": 0, "settings": {}}
-    url = MODULE + "?v=1.0.0"
+    url = MODULE + "?v=1.0.1"
     if DOMAIN not in hass.data:
         await hass.http.async_register_static_paths([
             StaticPathConfig(MODULE, str(Path(__file__).with_name("atmosphere.js")), False)

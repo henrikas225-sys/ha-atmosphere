@@ -2327,10 +2327,25 @@ if(!customElements.get('atmosphere-panel'))customElements.define('atmosphere-pan
 if(!customElements.get("baltic-sky-layer")){
   customElements.define("baltic-sky-layer",WeatherLayer);
 
-  window.addEventListener("location-changed",schedule);
-  window.addEventListener("popstate",schedule);
+  // HA can attach shadow roots after the module runs, without a childList event.
+  // Find the dashboard before paint, then hand off to the normal observer.
+  let pendingFrame, deadline;
+  function beforePaint(){
+    pendingFrame=0;
+    sync();
+    if(!container && !document.hidden && Date.now()<deadline)
+      pendingFrame=requestAnimationFrame(beforePaint);
+  }
+  function startView(){
+    deadline=Date.now()+5000;
+    schedule();
+    if(!pendingFrame && !document.hidden)pendingFrame=requestAnimationFrame(beforePaint);
+  }
+  window.addEventListener("location-changed",startView);
+  window.addEventListener("popstate",startView);
   document.addEventListener("visibilitychange",schedule);
   reduced.addEventListener?.("change",schedule);
   setInterval(()=>{if(!document.hidden)schedule()},3000);
-  sync();
+  deadline=Date.now()+5000;
+  beforePaint();
 }
