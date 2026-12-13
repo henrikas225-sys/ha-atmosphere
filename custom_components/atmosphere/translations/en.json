@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Atmosphere",
+        "description": "Add the Atmosphere sidebar panel and enable weather backgrounds. Remove any older manual Atmosphere panel and resource first."
+      }
+    },
+    "abort": {
+      "already_configured": "Atmosphere is already configured."
+    }
+  }
+}
