@@ -3,11 +3,22 @@
     "step": {
       "user": {
         "title": "Atmosphere",
-        "description": "Add the Atmosphere sidebar panel and enable weather backgrounds. Remove any older manual Atmosphere panel and resource first."
+        "description": "Add the Atmosphere control panel and enable weather backgrounds. Remove any older manual Atmosphere panel and resource first."
       }
     },
     "abort": {
       "already_configured": "Atmosphere is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Atmosphere",
+        "description": "[Open settings](/atmosphere)\n\nSave changes before opening the panel. Sidebar visibility applies to all eligible users.",
+        "data": {
+          "show_in_sidebar": "Show in sidebar"
+        }
+      }
     }
   }
 }

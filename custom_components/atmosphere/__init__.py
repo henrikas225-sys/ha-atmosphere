@@ -68,7 +68,7 @@ async def async_setup_entry(hass, entry):
     """Register one shared module for the panel and dashboards."""
     store = Store(hass, 1, DOMAIN)
     current = await store.async_load() or {"revision": 0, "settings": {}}
-    url = MODULE + "?v=1.0.2"
+    url = MODULE + "?v=1.0.3"
     if DOMAIN not in hass.data:
         await hass.http.async_register_static_paths([
             StaticPathConfig(MODULE, str(Path(__file__).with_name("atmosphere.js")), False)
@@ -76,10 +76,28 @@ async def async_setup_entry(hass, entry):
         hass.data[DOMAIN] = {"store": store, "lock": asyncio.Lock(), "current": current}
         websocket_api.async_register_command(hass, get_settings)
         websocket_api.async_register_command(hass, save_settings)
+    await _register_panel(hass, entry, url)
+    frontend.add_extra_js_url(hass, url)
+    entry.async_on_unload(entry.add_update_listener(_update_panel))
+    return True
+
+
+async def _register_panel(hass, entry, url):
+    visible = entry.options.get("show_in_sidebar", False)
     await panel_custom.async_register_panel(
         hass=hass, frontend_url_path=DOMAIN, webcomponent_name="atmosphere-panel",
-        sidebar_title="Atmosphere", sidebar_icon="mdi:weather-partly-cloudy",
+        sidebar_title="Atmosphere" if visible else None,
+        sidebar_icon="mdi:weather-partly-cloudy",
         module_url=url, embed_iframe=False, require_admin=False,
     )
-    frontend.add_extra_js_url(hass, url)
-    return True
+    hass.data[DOMAIN]["panel_url"] = url
+    hass.data[DOMAIN]["sidebar_visible"] = visible
+
+
+async def _update_panel(hass, entry):
+    """Only re-register the navigation entry. Keep active clients and storage intact."""
+    state = hass.data[DOMAIN]
+    if state["sidebar_visible"] == entry.options.get("show_in_sidebar", False):
+        return
+    frontend.async_remove_panel(hass, "atmosphere")
+    await _register_panel(hass, entry, state["panel_url"])

@@ -2,7 +2,7 @@
 
 # Atmosphere for Home Assistant
 
-Nine bundled skies follow your weather entity and the sun. Preview rain or snow in the sidebar without changing the actual weather source. Set separate day and night brightness, choose where effects appear and reduce motion on a wall display.
+Nine bundled skies follow your weather entity and the sun. Preview rain or snow in the control panel without changing the actual weather source. Set separate day and night brightness, choose where effects appear and reduce motion on a wall display.
 
 ## Install using Home Assistant Marketplace
 
@@ -10,7 +10,7 @@ Nine bundled skies follow your weather entity and the sun. Preview rain or snow 
 
 1. Open the link above as an administrator in Home Assistant 2026.11 or later. If the project is missing, use **Settings → Marketplace → Add from link** and paste [https://github.com/henrikas225-sys/ha-atmosphere](https://github.com/henrikas225-sys/ha-atmosphere). Choose **Integration** if prompted.
 2. Select **Install** and confirm setup. If you closed setup, open **Settings → Devices & services → Add integration → Atmosphere**.
-3. Refresh your browser or reopen Companion and select **Atmosphere** in the sidebar. The integration registers its own frontend. No ZIP extraction or manual JavaScript registration is required.
+3. Refresh your browser or reopen Companion and open **Settings → Devices & services → Atmosphere → Configure → Open settings**. The panel (`/atmosphere`) is hidden from the sidebar by default, including on upgrade. Enable **Show in sidebar** and save to restore the shortcut without restarting. The integration registers its own frontend. No ZIP extraction or manual JavaScript registration is required.
 
 For updates use **Settings → Updates**. Restart Home Assistant when prompted and refresh open clients.
 
