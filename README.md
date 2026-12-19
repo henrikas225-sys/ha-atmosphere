@@ -24,6 +24,6 @@ Back up the current configuration and note your settings first. Remove only the 
 
 - **Overview** previews scenes in automatic mode. Turn automatic mode off to pin a scene. Uploading replaces the selected scene after saving. Restore returns it to its original image.
 - **Dashboards** controls Lovelace backgrounds. New dashboards are enabled by default.
-- **Devices** applies only to the current browser profile. Static retains the image without motion. Off restores the theme.
+- **Devices** applies only to the current browser profile. Static keeps the weather effects but removes motion. **Photo Only** keeps the weather-dependent image, brightness and custom artwork without creating effect layers or crossfades (recommended for low-powered wall panels such as NSPanel Pro). Off restores the theme and stops Atmosphere's dashboard observers, subscriptions and scheduled work on that browser.
 - Shared settings and uploaded backgrounds are visible to signed-in HA users. Only admins can save shared changes. Store only non-sensitive images. Combined custom artwork is limited to 600,000 encoded characters. HA manages settings in its own storage.
 - The frontend depends on HA dashboard DOM structure. Updates to HA can require adjustments. Restart Core after removal and reload open clients.
