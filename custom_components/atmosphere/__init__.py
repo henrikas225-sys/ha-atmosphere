@@ -6,6 +6,7 @@ import voluptuous as vol
 
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.core import callback
 from homeassistant.helpers.storage import Store
 
 DOMAIN = "atmosphere"
@@ -40,6 +41,19 @@ def get_settings(hass, connection, msg):
     connection.send_result(msg["id"], hass.data[DOMAIN]["current"])
 
 
+@websocket_api.websocket_command({vol.Required("type"): "atmosphere/subscribe"})
+@callback
+def subscribe_settings(hass, connection, msg):
+    """Subscribe only to the revision of shared, already-readable settings."""
+    @callback
+    def forward_revision(event):
+        connection.send_event(msg["id"], {"revision": event.data["revision"]})
+
+    connection.subscriptions[msg["id"]] = hass.bus.async_listen(EVENT, forward_revision)
+    connection.send_result(msg["id"])
+    connection.send_event(msg["id"], {"revision": hass.data[DOMAIN]["current"]["revision"]})
+
+
 @websocket_api.websocket_command({
     vol.Required("type"): "atmosphere/save",
     vol.Required("revision"): int,
@@ -68,13 +82,14 @@ async def async_setup_entry(hass, entry):
     """Register one shared module for the panel and dashboards."""
     store = Store(hass, 1, DOMAIN)
     current = await store.async_load() or {"revision": 0, "settings": {}}
-    url = MODULE + "?v=1.0.3"
+    url = MODULE + "?v=1.0.4"
     if DOMAIN not in hass.data:
         await hass.http.async_register_static_paths([
             StaticPathConfig(MODULE, str(Path(__file__).with_name("atmosphere.js")), False)
         ])
         hass.data[DOMAIN] = {"store": store, "lock": asyncio.Lock(), "current": current}
         websocket_api.async_register_command(hass, get_settings)
+        websocket_api.async_register_command(hass, subscribe_settings)
         websocket_api.async_register_command(hass, save_settings)
     await _register_panel(hass, entry, url)
     frontend.add_extra_js_url(hass, url)
