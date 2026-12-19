@@ -94,6 +94,16 @@ class WeatherLayer extends HTMLElement {
     this.fade?.cancel(); this.fade=null;
     this.old.style.background='none';
   }
+  dispose(){
+    this.finish();
+    for(const el of this.fx){
+      el.style.animation='none';
+      el.style.backgroundImage='none';
+    }
+    this.key=null;
+    this.remove();
+  }
+  disconnectedCallback(){this.finish()}
   blend(previous,duration){
     this.finish();
     if (!previous || !this.old.animate) return;
@@ -112,23 +122,40 @@ class WeatherLayer extends HTMLElement {
     this.fx.forEach((el,i)=>{paintFX(el,scene.fx,density,i);if(scene.fx&&density)el.style.animationDuration=(parseFloat(el.style.animationDuration)/clamp(cfg.speed,.25,2,1))+"s"});
   }
 }
-let main,panel,root,container,layer,panelStyle,viewStyle,previous,queued;
-const watch=new MutationObserver(schedule);
+let main,panel,root,container,layer,panelStyle,viewStyle,previous,queued,viewObserved,editObserved;
+const layoutSelector='home-assistant-main,ha-panel-lovelace,hui-root,hui-view-container,hui-view-background,hui-view';
+const relevant=node=>node.nodeType===1&&(node.matches(layoutSelector)||node.querySelector(layoutSelector));
+const watch=new MutationObserver(records=>{
+  if(records.some(r=>r.type==='attributes'||
+    [...r.addedNodes,...r.removedNodes].some(relevant)))schedule();
+});
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 function schedule(){
-  if(queued)return;
-  queued=true;
-  Promise.resolve().then(sync);
+  if(queued||document.hidden)return;
+  queued=setTimeout(()=>{queued=0;sync()},0);
+}
+function removeFX(){
+  if(layer){layer.dispose();layer=null}
+}
+function clearDashboard(){
+  watch.disconnect();removeFX();
+  panelStyle?.remove();viewStyle?.remove();
+  main=panel=root=container=panelStyle=viewStyle=previous=viewObserved=editObserved=null;
+}
+function stopRuntime(){
+  clearTimeout(queued);queued=0;cancelDiscovery();
+  clearDashboard();stopWeather();stopConfig();stopHeartbeat();
 }
 function sync(){
-  queued=false;
+  if(localMode==='Off'){stopRuntime();return}
   const ha=document.querySelector('home-assistant');
   const m=ha?.shadowRoot?.querySelector('home-assistant-main')?.shadowRoot;
   const p=m?.querySelector('ha-panel-lovelace')?.shadowRoot;
   const r=p?.querySelector('hui-root')?.shadowRoot;
   const c=r?.querySelector('hui-view-container');
   const navigated=c!==container || r!==root;
-  if(m!==main || p!==panel || navigated){
+  const view=c?.querySelector(':scope > hui-view'),editHost=c?.parentElement;
+  if(m!==main || p!==panel || navigated || view!==viewObserved || editHost!==editObserved){
     watch.disconnect();
     if(main!==m){
       panelStyle?.remove(); previous=null;
@@ -139,37 +166,47 @@ function sync(){
       viewStyle?.remove();viewStyle=r?document.createElement('style'):null;
       if(r)r.append(viewStyle);
     }
-    if(navigated){layer?.finish();layer?.remove()}
-    main=m;panel=p;root=r;container=c;
+    if(navigated)removeFX();
+    main=m;panel=p;root=r;container=c;viewObserved=view;editObserved=editHost;
     if(ha?.shadowRoot)watch.observe(ha.shadowRoot,{childList:true});
     if(m)watch.observe(m,{childList:true,subtree:true});
     if(p)watch.observe(p,{childList:true});
-    if(r)watch.observe(r,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
+    if(r)watch.observe(r,{childList:true,subtree:true});
+    if(c){
+      watch.observe(c,{childList:true,attributes:true,attributeFilter:['class']});
+      if(view)watch.observe(view,{attributes:true,attributeFilter:['class']});
+      if(editHost)watch.observe(editHost,{attributes:true,attributeFilter:['class']});
+    }
   }
-  if(!m)return;
+  if(ha?.hass?.connection)ensureConfig(ha.hass);
+  const cfg=prefs();
+  if(!m){stopWeather();return}
   const editing=!!r?.querySelector('.edit-mode');
-  if(ha.hass?.connection && (ha.hass.connection!==connection||Date.now()-stamp>300000))load(ha.hass);const cfg=prefs();
   if(!cfg.enabled){
-    layer?.finish();layer?.remove();
-    if(previous){panelStyle.textContent='';if(viewStyle)viewStyle.textContent='';previous=null}
-    return;
+    removeFX();stopWeather();
+    if(panelStyle)panelStyle.textContent='';
+    if(viewStyle)viewStyle.textContent='';
+    previous=null;return;
   }
+  if(c&&cfg.auto&&!document.hidden&&ha.hass?.connection)ensureWeather(ha.hass,cfg.entity);
+  else stopWeather();
   const scene=picked(ha.hass?.states,cfg);scene.rev=revision;
   const still=editing || reduced.matches || !cfg.animated || document.hidden;
-  if(!layer){
+  if(localMode==='Photo Only')removeFX();
+  else if(c&&!layer){
     layer=document.createElement('baltic-sky-layer');
     layer.setAttribute('aria-hidden','true');
   }
   if(scene.index!==previous?.index||previous?.rev!==revision){
-    if(!still && !navigated && c && layer.isConnected)layer.blend(previous,clamp(cfg.transition,0,12,4.2)*1000);
+    if(layer && !still && !navigated && c && layer.isConnected)layer.blend(previous,clamp(cfg.transition,0,12,4.2)*1000);
     panelStyle.textContent='ha-panel-lovelace{--lovelace-background:'+skyCSS(scene.index)+' !important}';
-    layer.setAttribute('data-scene',names[scene.index]);
+    if(layer)layer.setAttribute('data-scene',names[scene.index]);
   }
   if(viewStyle && (navigated || scene.filter!==previous?.filter || scene.rev!==previous?.rev)){
     viewStyle.textContent='hui-view-container > hui-view-background{position:fixed!important;inset:0!important;width:100%!important;height:100%!important;background:var(--lovelace-background)!important;filter:'+scene.filter+';transition:none!important;pointer-events:none}';
   }
   previous=scene;
-  if(!c)return;
+  if(!c||!layer)return;
   if(layer.parentElement!==c)c.insertBefore(layer,c.querySelector(':scope > hui-view'));
   layer.update(scene,cfg,still);
 }
@@ -2099,15 +2136,16 @@ const path='atmosphere',base=images.slice(), labels=['Sunrise','Sunny','Partly c
 const presets=['sunny','sunny','partlycloudy','cloudy','rainy','snowy','sunny','clear-night','cloudy'];
 const dashboards={};
 const initial={...defaults,auto:true,selected:1,speed:1,transition:4.2,quality:'Balanced',off:[],art:{}};
-let saved={...initial},revision=0,localMode='Inherit',connection,offEvents;
-try{localMode=localStorage.getItem('atmosphere.mode')||'Inherit'}catch{}
+let saved={...initial},revision=0,localMode='Inherit',serverRevision=-1;
+const modes=['Inherit','Low','Balanced','High','Static','Photo Only','Off'];
+try{const mode=localStorage.getItem('atmosphere.mode');if(modes.includes(mode))localMode=mode}catch{}
 const clone=x=>JSON.parse(JSON.stringify(x));
 function prefs(){
  const route=location.pathname.split('/')[1];
  const config={...saved};
  if(route!==path && config.off?.includes(route))config.enabled=false;
  if(localMode==='Off')config.enabled=false;
- if(localMode==='Static')config.animated=false;
+ if(['Static','Photo Only'].includes(localMode))config.animated=false;
  if(['Low','Balanced','High'].includes(localMode))config.quality=localMode;
  return config;
 }
@@ -2126,19 +2164,83 @@ function resolveWeather(h,settings={}){
  return {...settings,entity:entity||defaults.entity};
 }
 const fetchConfig=h=>h.callWS({type:'atmosphere/get'});
-let busy=false,stamp=0;
-async function load(h){
- if(!h?.connection||busy)return;
- busy=true;stamp=Date.now();
- try{
-  if(connection!==h.connection){
-   offEvents?.();connection=h.connection;
-   offEvents=await connection.subscribeEvents(()=>load(h),'atmosphere_updated').catch(()=>undefined);
-  }
-  const opts=resolveWeather(h,(await fetchConfig(h)).settings);
-  if(JSON.stringify({...initial,...opts})!==JSON.stringify(saved))apply(opts);
- }catch{}finally{busy=false}
+// Dedicated, read-only revision subscription; no admin event-bus access.
+let configConn,configUnsub,configToken=0,configReady=false,configStamp=0;
+let configBusy=false,configPending=false;
+let weatherConn,weatherKey,weatherUnsub,weatherToken=0,weatherReady=false;
+let heartbeat=0,weatherTimer=0;
+function release(unsub){if(unsub)Promise.resolve().then(unsub).catch(()=>{})}
+function stopConfig(){
+  configToken++;release(configUnsub);configUnsub=null;
+  configConn=null;configReady=false;configStamp=0;
 }
+async function load(h){
+  if(!h?.connection||localMode==='Off')return;
+  if(configBusy){configPending=true;return}
+  configBusy=true;const conn=h.connection,token=configToken;
+  try{
+    const reply=await fetchConfig(h);
+    if(token!==configToken||conn!==configConn||localMode==='Off')return;
+    if(reply.revision!==serverRevision){
+      serverRevision=reply.revision;
+      apply(resolveWeather(h,reply.settings));
+    }
+    configStamp=Date.now();
+  }catch{}finally{
+    configBusy=false;
+    if(configPending){
+      configPending=false;
+      const latest=document.querySelector('home-assistant')?.hass;
+      if(configConn&&latest?.connection===configConn)load(latest);
+    }
+  }
+}
+function ensureConfig(h){
+  if(configConn===h.connection)return;
+  stopConfig();configConn=h.connection;serverRevision=-1;
+  const token=configToken,conn=configConn;
+  load(h);
+  conn.subscribeMessage(event=>{
+    if(token!==configToken)return;
+    const latest=document.querySelector('home-assistant')?.hass;
+    if(event?.revision!==serverRevision&&latest?.connection===conn)load(latest);
+  },{type:'atmosphere/subscribe'}).then(unsub=>{
+    if(token!==configToken)release(unsub);
+    else{configUnsub=unsub;configReady=true}
+  }).catch(()=>{if(token===configToken)configReady=false});
+}
+function stopWeather(){
+  clearTimeout(weatherTimer);weatherTimer=0;
+  if(!weatherConn)return;
+  weatherToken++;release(weatherUnsub);
+  weatherConn=weatherKey=weatherUnsub=null;weatherReady=false;
+}
+function ensureWeather(h,entity){
+  const key=entity+'|sun.sun';
+  if(weatherConn===h.connection&&weatherKey===key)return;
+  stopWeather();weatherConn=h.connection;weatherKey=key;
+  const token=weatherToken;
+  // Core enforces entity read permissions. HA's frontend store is the source
+  // of truth; defer the render until its corresponding state update lands.
+  weatherConn.subscribeMessage(()=>{
+    if(token!==weatherToken||weatherTimer)return;
+    weatherTimer=setTimeout(()=>{weatherTimer=0;schedule()},60);
+  },{type:'subscribe_entities',entity_ids:[entity,'sun.sun']}).then(unsub=>{
+    if(token!==weatherToken)release(unsub);
+    else{weatherUnsub=unsub;weatherReady=true}
+  }).catch(()=>{if(token===weatherToken)weatherReady=false});
+}
+function startHeartbeat(){
+  if(heartbeat||document.hidden||localMode==='Off')return;
+  // Only a sparse fallback for rejected subscriptions or late HA attachment.
+  heartbeat=setInterval(()=>{
+    if(document.hidden||localMode==='Off'){stopHeartbeat();return}
+    const h=document.querySelector('home-assistant')?.hass;
+    if(configConn&&h?.connection===configConn&&(!configReady||!configStamp))load(h);
+    if(!container||(prefs().enabled&&prefs().auto&&!weatherReady)||h?.connection!==configConn)schedule();
+  },60000);
+}
+function stopHeartbeat(){clearInterval(heartbeat);heartbeat=0}
 const uiStyle=`
 :host{display:block;color:#f6f8fc;--accent:#ffa20c;--line:#ffffff2b;--muted:#c5cfda;font:15px/1.35 Roboto,Arial,sans-serif}
 *{box-sizing:border-box}main{max-width:1390px;margin:auto;padding:16px 24px 36px}
@@ -2221,7 +2323,7 @@ class Atmosphere extends HTMLElement{
     <section><h2>Performance</h2>${segment('quality',['Low','Balanced','High'])}</section>
    </div>
    <div class="stack" ${this.tab===1?'':'hidden'}><section><h2>Dashboards</h2><p class="sub">Choose where Atmosphere appears. New dashboards are enabled by default.</p><div id="boards"></div></section></div>
-   <div class="stack" ${this.tab===2?'':'hidden'}><section><h2>This device</h2><p class="sub">Applies only to this browser or Companion app. Open this page on another device to set its own preference.</p>${segment('mode',['Inherit','Low','Balanced','High','Static','Off'])}<p class="sub">Inherit uses the shared setting. Static keeps the sky without moving effects. Off restores the theme background.</p></section></div>
+   <div class="stack" ${this.tab===2?'':'hidden'}><section><h2>This device</h2><p class="sub">Applies only to this browser or Companion app. Open this page on another device to set its own preference.</p>${segment('mode',modes)}<p class="sub">Inherit uses the shared setting. Static keeps still weather effects. Photo Only keeps the weather photo without effects or transitions. Off restores the theme background.</p></section></div>
    </div></main>`;
   this.q('#save').disabled=this.tab!==2&&!this.h.user?.is_admin;
   this.mode=localMode;
@@ -2267,12 +2369,12 @@ class Atmosphere extends HTMLElement{
     d.art=art;this.draw();this.message('Preview only. Save to replace '+labels[this.uploadIndex]+'.')
    }catch(e){this.message(e.message)}
   };
-  this.fx=document.createElement('baltic-sky-layer');this.fx.style.cssText='position:absolute;z-index:-2';this.q('.hero').append(this.fx);
+   this.fx=null;
   this.renderSky()
  }
  message(s){this.q('#msg').textContent=s}
  renderSky(){
-  if(!this.h||!this.fx||!this.isConnected)return;
+  if(!this.h||!this.isConnected)return;
   const d={...this.draft}, device=this.tab===2;
   if(device&&['Low','Balanced','High'].includes(this.mode))d.quality=this.mode;
   const i=d.auto?this.sim:d.selected,scene=picked(this.h.states,d,i);
@@ -2280,7 +2382,15 @@ class Atmosphere extends HTMLElement{
   const pic=this.q('.photo'),src=d.art[scene.index]||base[scene.index];
   if(pic._src!==src){pic.style.background=skyCSS(scene.index,src);pic._src=src}
   pic.style.filter=scene.filter;
-  this.fx.update(scene,d,!d.animated||reduced.matches||document.hidden||(device&&['Off','Static'].includes(this.mode)));
+  if(['Photo Only','Off'].includes(device?this.mode:localMode)){
+    this.fx?.dispose();this.fx=null;
+  }else{
+    if(!this.fx||!this.fx.isConnected){
+      this.fx=document.createElement('baltic-sky-layer');
+      this.fx.style.cssText='position:absolute;z-index:-2';this.q('.hero').append(this.fx);
+    }
+    this.fx.update(scene,d,!d.animated||reduced.matches||document.hidden||(device&&this.mode==='Static'));
+  }
   const w=this.h.states[d.entity], t=w?.attributes.temperature;
   this.q('.pill').textContent=i==null?'Live preview':d.auto?'Simulation':'Manual mode';
   this.q('strong').textContent=scene.fx==='sleet'?'Sleet':labels[scene.index];
@@ -2294,11 +2404,11 @@ class Atmosphere extends HTMLElement{
  async save(){
   const b=this.q('#save');b.disabled=true;
   try{
-   if(this.tab===2){localStorage.setItem('atmosphere.mode',this.mode);localMode=this.mode;schedule();this.message('Saved on this device.');return}
+   if(this.tab===2){localStorage.setItem('atmosphere.mode',this.mode);localMode=this.mode;startView();this.message('Saved on this device.');return}
    if(!this.h.user?.is_admin||location.pathname.split('/')[1]!==path)throw Error('Administrator access required.');
    const settings=clone(this.draft);
    const result=await this.h.callWS({type:'atmosphere/save',revision:this.baseline,settings});
-   this.baseline=result.revision;apply(settings);this.sim=null;this.renderSky();this.message('Saved across dashboards.')
+   this.baseline=result.revision;serverRevision=result.revision;apply(settings);this.sim=null;this.renderSky();this.message('Saved across dashboards.')
   }catch(e){this.message(e.message||'Could not save.')}finally{b.disabled=false}
  }
 }
@@ -2324,28 +2434,40 @@ if(!customElements.get('atmosphere-panel'))customElements.define('atmosphere-pan
  }
 });
 
+let installed=false;
 if(!customElements.get("baltic-sky-layer")){
+  installed=true;
   customElements.define("baltic-sky-layer",WeatherLayer);
 
-  // HA can attach shadow roots after the module runs, without a childList event.
-  // Find the dashboard before paint, then hand off to the normal observer.
-  let pendingFrame, deadline;
-  function beforePaint(){
-    pendingFrame=0;
-    sync();
-    if(!container && !document.hidden && Date.now()<deadline)
-      pendingFrame=requestAnimationFrame(beforePaint);
-  }
-  function startView(){
-    deadline=Date.now()+5000;
-    schedule();
-    if(!pendingFrame && !document.hidden)pendingFrame=requestAnimationFrame(beforePaint);
-  }
   window.addEventListener("location-changed",startView);
   window.addEventListener("popstate",startView);
-  document.addEventListener("visibilitychange",schedule);
-  reduced.addEventListener?.("change",schedule);
-  setInterval(()=>{if(!document.hidden)schedule()},3000);
-  deadline=Date.now()+5000;
-  beforePaint();
+  document.addEventListener("visibilitychange",()=>{
+    if(document.hidden){
+      clearTimeout(queued);queued=0;cancelDiscovery();stopHeartbeat();stopWeather();
+      if(layer){layer.finish();layer.setAttribute('still','')}
+    }else startView();
+  });
+  const motion=()=>schedule();
+  if(reduced.addEventListener)reduced.addEventListener("change",motion);
+  else reduced.addListener?.(motion);
 }
+var discoveryTimer,discoveryIndex;
+const discoveryDelays=[50,150,300,600,1200,2400];
+function cancelDiscovery(){
+  clearTimeout(discoveryTimer);discoveryTimer=0;discoveryIndex=0;
+}
+function discover(){
+  discoveryTimer=0;sync();
+  if(!container&&localMode!=='Off'&&!document.hidden&&discoveryIndex<discoveryDelays.length){
+    discoveryTimer=setTimeout(discover,discoveryDelays[discoveryIndex++]);
+  }
+}
+function startView(){
+  clearTimeout(queued);queued=0;cancelDiscovery();
+  if(localMode==='Off'){stopRuntime();return}
+  if(document.hidden)return;
+  startHeartbeat();
+  discover();
+}
+
+if(installed)startView();
